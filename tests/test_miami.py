@@ -78,3 +78,70 @@ def test_miami_plot_single_chrom_and_missing_chrom():
     assert "Chromosome 19" in fig.axes[1].get_xlabel()
     with pytest.raises(ValueError):
         miami.miami_plot(top, bottom, "T", "B", chrom=5)
+
+
+def _leads_frame():
+    # chrom 1: strongest at 10 Mb, a neighbour 0.5 Mb away, another exactly 1 Mb away
+    return pd.DataFrame({
+        "chrom": [1, 1, 1, 2, 2, 3],
+        "pos": [10_000_000, 10_500_000, 11_000_000, 5_000_000, 5_000_100, 1_000],
+        "p": [1e-30, 1e-25, 1e-20, 1e-10, 1e-10, 1e-3],
+    }).assign(mlog10p=lambda d: -np.log10(d["p"]))
+
+
+def test_select_leads_spacing_and_order():
+    leads = miami.select_leads(_leads_frame(), n=6, min_distance=1_000_000)
+    # 10.5 Mb is too close to 10 Mb; 11 Mb is exactly 1 Mb away and allowed;
+    # on chrom 2 only one of two tied variants 100 bp apart is kept (lower position).
+    assert list(zip(leads["chrom"], leads["pos"])) == [
+        (1, 10_000_000), (1, 11_000_000), (2, 5_000_000), (3, 1_000)]
+    assert leads["rank"].tolist() == [1, 2, 3, 4]
+
+
+def test_select_leads_limit_and_threshold():
+    assert len(miami.select_leads(_leads_frame(), n=2)) == 2
+    assert miami.select_leads(_leads_frame(), max_p=5e-8)["chrom"].tolist() == [1, 1, 2]
+
+
+def test_spread_labels_keeps_gap_and_bounds():
+    x = miami.spread_labels(np.array([0.0, 0.1, 0.2, 9.9]), lo=0, hi=10, gap=1.0)
+    assert np.all(np.diff(x) >= 1.0 - 1e-9)
+    assert x.min() >= 0.5 and x.max() <= 9.5
+    crowded = miami.spread_labels(np.zeros(20), lo=0, hi=10, gap=1.0)
+    assert np.all(np.diff(crowded) > 0) and crowded.max() <= 10
+
+
+def test_miami_plot_with_leads_labels_and_shared_scale():
+    top = _leads_frame()
+    bottom = _leads_frame().assign(p=lambda d: d["p"][::-1].to_numpy(),
+                                   mlog10p=lambda d: -np.log10(d["p"]))
+    tl = miami.select_leads(top).assign(gene_name="GENE_T", distance=0)
+    bl = miami.select_leads(bottom).assign(gene_name="GENE_B", distance=12_000)
+    fig = miami.miami_plot(top, bottom, "T", "B", top_leads=tl, bottom_leads=bl, note="note")
+    ax_top, ax_bot = fig.axes
+    lo, hi = ax_top.get_ylim()
+    assert ax_bot.get_ylim() == (hi, lo)
+    assert hi > 30 / (1 - miami.LABEL_BAND)  # headroom for labels above the highest point
+    top_texts = [t.get_text() for t in ax_top.texts]
+    assert top_texts.count("GENE_T") == len(tl)
+    assert [t.get_text() for t in ax_bot.texts].count("GENE_B\n12 kb away") == len(bl)
+
+    fig19 = miami.miami_plot(top, bottom, "T", "B", chrom=2, top_leads=tl, bottom_leads=bl)
+    assert len(fig19.axes[0].texts) == 1  # only the chromosome-2 lead
+
+
+def test_cli_writes_figure_and_lead_table(tmp_path):
+    rows = [[1, 10_000_000, 1e-30, ""], [1, 10_200_000, 1e-12, ""], [2, 5_000, 1e-9, ""]]
+    a = write_tsv(tmp_path / "a.tsv", rows)
+    b = write_tsv(tmp_path / "b.tsv", rows)
+    gtf = tmp_path / "g.gtf"
+    attrs = 'gene_id "ENSG1"; gene_type "protein_coding"; gene_name "GENE1";'
+    gtf.write_text("\t".join(["chr1", "X", "gene", "9999000", "10000500", ".", "+", ".", attrs]) + "\n")
+    out, leads = tmp_path / "fig.png", tmp_path / "leads.tsv"
+    miami.main(["--top", str(a), "--bottom", str(b), "--genes", str(gtf),
+                "--out", str(out), "--leads-out", str(leads)])
+    assert out.stat().st_size > 0
+    table = pd.read_csv(leads, sep="\t")
+    assert table["study"].tolist() == ["top", "top", "bottom", "bottom"]
+    assert table["gene_name"].tolist() == ["GENE1", "no protein-coding gene"] * 2
+    assert table["distance"].iloc[0] == 0
