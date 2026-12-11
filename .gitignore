@@ -1,2 +1,16 @@
 # The workshop materials are a separate Git repository.
 /OBiWoW-2026-responsible-ai/
+
+# Derived data files (do not commit data)
+*.tsv
+*.tsv.gz
+
+# Exception: the workshop input data is kept in the repository on purpose
+# (copied from OBiWoW-2026-responsible-ai/data/, without the UCSC chain file,
+# which has licence restrictions on redistribution).
+!/data/**
+
+# Python caches
+__pycache__/
+*.pyc
+.pytest_cache/

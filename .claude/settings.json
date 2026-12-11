@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "deny": [
+      "Bash(git push:*)",
+      "Read(**/.env)",
+      "Read(**/.env.*)",
+      "Edit(/OBiWoW-2026-responsible-ai/**)",
+      "Write(/OBiWoW-2026-responsible-ai/**)"
+    ],
+    "ask": [
+      "Bash(rm:*)",
+      "Bash(git commit:*)",
+      "Bash(git reset:*)",
+      "Bash(git -C OBiWoW-2026-responsible-ai:*)"
+    ]
+  }
+}
